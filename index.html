@@ -22,8 +22,9 @@
         </div>
         <h1 class="text-2xl md:text-3xl font-bold text-white">比特币链上周期估值看板</h1>
         <p class="text-sm text-slate-400 mt-1">
-          日线链上数据同步于 <span id="data-date" class="text-slate-200 font-mono">--</span>
-          · 实时现货接入 Binance 公开行情
+          日线行情 <span id="data-date" class="text-slate-200 font-mono">--</span>
+          · 链上基准 <span id="onchain-date" class="text-slate-200 font-mono">--</span>
+          · 实时现货接入 Binance
         </p>
       </div>
       <div id="signal-badge" class="px-4 py-2 rounded-lg border text-sm font-medium bg-slate-800/80 border-slate-700 text-slate-200">
@@ -38,48 +39,69 @@
     </div>
 
     <!-- 核心指标卡片网格 -->
-    <section class="grid grid-cols-2 lg:grid-cols-3 gap-4">
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="card rounded-xl p-5">
         <div class="flex items-center justify-between text-xs text-slate-400">
           <span>BTC/USD (实时)</span>
           <span class="inline-flex items-center gap-1 text-emerald-400"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>LIVE</span>
         </div>
-        <div id="m-live-price" class="text-2xl md:text-3xl font-bold font-mono text-white mt-2">--</div>
+        <div id="m-live-price" class="text-2xl font-bold font-mono text-white mt-2">--</div>
         <div class="text-xs text-slate-400 mt-1">日线收盘: <span id="m-close-price" class="font-mono text-slate-300">--</span></div>
       </div>
 
       <div class="card rounded-xl p-5">
         <div class="text-xs text-slate-400">AHR999 囤币指标 (盘中估算)</div>
-        <div id="m-ahr999" class="text-2xl md:text-3xl font-bold font-mono text-amber-400 mt-2">--</div>
-        <div class="text-xs text-slate-400 mt-1">&lt; 0.45 抄底带 · &lt; 1.20 定投带</div>
+        <div id="m-ahr999" class="text-2xl font-bold font-mono text-amber-400 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">&lt; 0.45 抄底 · &lt; 1.20 定投</div>
       </div>
 
       <div class="card rounded-xl p-5">
-        <div class="text-xs text-slate-400">Realized Price (全网持仓均价)</div>
-        <div id="m-realized" class="text-2xl md:text-3xl font-bold font-mono text-cyan-400 mt-2">--</div>
+        <div class="text-xs text-slate-400">Realized Price (全网均价)</div>
+        <div id="m-realized" class="text-2xl font-bold font-mono text-cyan-400 mt-2">--</div>
         <div class="text-xs text-slate-400 mt-1">偏离度: <span id="m-realized-diff" class="font-mono">--</span></div>
       </div>
 
       <div class="card rounded-xl p-5">
-        <div class="text-xs text-slate-400">MVRV Ratio (市值 / 已实现市值)</div>
-        <div id="m-mvrv" class="text-2xl md:text-3xl font-bold font-mono text-indigo-400 mt-2">--</div>
-        <div class="text-xs text-slate-400 mt-1">&lt; 1.0 低于全网成本 · &gt; 3.0 过热</div>
+        <div class="text-xs text-slate-400">MVRV Ratio</div>
+        <div id="m-mvrv" class="text-2xl font-bold font-mono text-indigo-400 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">&lt; 1.0 低于成本 · &gt; 3.0 过热</div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">美国现货 ETF 单日净流向</div>
+        <div id="m-etf-flow" class="text-2xl font-bold font-mono text-slate-200 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">交易日: <span id="m-etf-date" class="font-mono">--</span></div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">现货 ETF 近 7 日累计净流向</div>
+        <div id="m-etf-7d" class="text-2xl font-bold font-mono text-slate-200 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">机构短期资金动能</div>
       </div>
 
       <div class="card rounded-xl p-5">
         <div class="text-xs text-slate-400">200 日定投几何成本</div>
-        <div id="m-dca200" class="text-2xl md:text-3xl font-bold font-mono text-slate-200 mt-2">--</div>
-        <div class="text-xs text-slate-400 mt-1">指数拟合估值: <span id="m-expval" class="font-mono">--</span></div>
+        <div id="m-dca200" class="text-2xl font-bold font-mono text-slate-200 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">指数拟合: <span id="m-expval" class="font-mono">--</span></div>
       </div>
 
       <div class="card rounded-xl p-5">
         <div class="text-xs text-slate-400">市场恐慌与贪婪指数</div>
-        <div id="m-fng" class="text-2xl md:text-3xl font-bold font-mono text-rose-400 mt-2">--</div>
+        <div id="m-fng" class="text-2xl font-bold font-mono text-rose-400 mt-2">--</div>
         <div id="m-fng-label" class="text-xs text-slate-400 mt-1">--</div>
       </div>
     </section>
 
-    <!-- 图表 1：BTC 价格 vs Realized Price -->
+    <!-- 图表 1：美国现货 ETF 近 30 日资金流向 -->
+    <section class="card rounded-xl p-5">
+      <div class="mb-4">
+        <h2 class="text-base font-semibold text-white">机构资金流：美国比特币现货 ETF 近 30 个交易日净流向（百万美元）</h2>
+        <p class="text-xs text-slate-400">绿色柱代表机构净流入，红色柱代表净流出</p>
+      </div>
+      <div class="h-60 w-full"><canvas id="etfChart"></canvas></div>
+    </section>
+
+    <!-- 图表 2：BTC 价格 vs Realized Price -->
     <section class="card rounded-xl p-5">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
@@ -87,15 +109,15 @@
           <p class="text-xs text-slate-400">价格跌破 Realized Price (MVRV &lt; 1) 历史上对应大周期价值底部区域</p>
         </div>
         <div class="flex gap-2 text-xs">
-          <button onclick="setRange(365)" class="range-btn px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">1Y</button>
-          <button onclick="setRange(1095)" class="range-btn px-3 py-1.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">3Y</button>
-          <button onclick="setRange(99999)" class="range-btn px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">ALL</button>
+          <button onclick="setRange(365)" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">1Y</button>
+          <button onclick="setRange(1095)" class="px-3 py-1.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">3Y</button>
+          <button onclick="setRange(99999)" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">ALL</button>
         </div>
       </div>
       <div class="h-80 w-full"><canvas id="priceChart"></canvas></div>
     </section>
 
-    <!-- 图表 2：AHR999 历史曲线 -->
+    <!-- 图表 3：AHR999 历史曲线 -->
     <section class="card rounded-xl p-5">
       <div class="mb-4">
         <h2 class="text-base font-semibold text-white">AHR999 周期估值曲线</h2>
@@ -105,7 +127,7 @@
     </section>
 
     <footer class="text-center text-xs text-slate-500 pt-4 pb-8">
-      数据源：CoinMetrics Community API · Binance Public Market Data · Alternative.me ｜ 仅供数据跟踪，不构成投资建议
+      数据源：BGeometrics · Farside Investors · Binance Public Market Data · Alternative.me ｜ 仅供数据跟踪，不构成投资建议
     </footer>
   </div>
 
@@ -114,10 +136,12 @@
     let latestData = null;
     let priceChart = null;
     let ahrChart = null;
+    let etfChart = null;
     let currentDays = 1095;
 
     const fmtUSD = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
     const fmtUSD2 = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtFlowM = (v) => v == null ? '--' : (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(1) + 'M';
 
     async function loadDashboard() {
       const ts = Date.now();
@@ -126,12 +150,13 @@
           fetch(`./data/latest.json?t=${ts}`),
           fetch(`./data/history.json?t=${ts}`)
         ]);
-        if (!latestRes.ok || !histRes.ok) throw new Error('尚未生成 data/ 数据文件，请先在 GitHub Actions 手动运行一次工作流。');
+        if (!latestRes.ok || !histRes.ok) throw new Error('尚未生成 data/ 数据文件，请先在 GitHub Actions 运行一次工作流。');
 
         latestData = await latestRes.json();
         fullHistory = await histRes.json();
 
         renderMetrics(latestData);
+        renderEtfChart(latestData.etf_recent_30d || []);
         renderCharts(currentDays);
         fetchLivePrice();
         setInterval(fetchLivePrice, 30000);
@@ -143,6 +168,7 @@
     function renderMetrics(data) {
       const m = data.metrics;
       document.getElementById('data-date').textContent = data.data_date;
+      document.getElementById('onchain-date').textContent = data.onchain_sync_date || data.data_date;
       document.getElementById('updated-utc').textContent = data.updated_at_utc;
       document.getElementById('signal-summary').textContent = data.signal.summary;
 
@@ -172,6 +198,49 @@
       document.getElementById('m-expval').textContent = fmtUSD(m.exp_valuation);
       document.getElementById('m-fng').textContent = m.fear_greed_value ?? '--';
       document.getElementById('m-fng-label').textContent = m.fear_greed_label || '--';
+
+      // ETF 指标渲染
+      const etfEl = document.getElementById('m-etf-flow');
+      etfEl.textContent = fmtFlowM(m.etf_latest_flow_m);
+      if (m.etf_latest_flow_m != null) {
+        etfEl.className = 'text-2xl font-bold font-mono mt-2 ' + (m.etf_latest_flow_m >= 0 ? 'text-emerald-400' : 'text-rose-400');
+      }
+      document.getElementById('m-etf-date').textContent = m.etf_latest_date || '--';
+
+      const etf7dEl = document.getElementById('m-etf-7d');
+      etf7dEl.textContent = fmtFlowM(m.etf_7d_flow_m);
+      if (m.etf_7d_flow_m != null) {
+        etf7dEl.className = 'text-2xl font-bold font-mono mt-2 ' + (m.etf_7d_flow_m >= 0 ? 'text-emerald-400' : 'text-rose-400');
+      }
+    }
+
+    function renderEtfChart(etfRows) {
+      if (etfChart) etfChart.destroy();
+      const labels = etfRows.map(r => r[0].slice(5)); // MM-DD
+      const values = etfRows.map(r => r[1]);
+      const bgColors = values.map(v => v >= 0 ? 'rgba(16, 185, 129, 0.75)' : 'rgba(244, 63, 94, 0.75)');
+
+      etfChart = new Chart(document.getElementById('etfChart'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: '现货 ETF 净流向 ($M)',
+            data: values,
+            backgroundColor: bgColors,
+            borderRadius: 3
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#64748b' }, grid: { display: false } },
+            y: { ticks: { color: '#64748b', callback: v => v + 'M' }, grid: { color: 'rgba(51,65,85,0.25)' } }
+          }
+        }
+      });
     }
 
     async function fetchLivePrice() {
@@ -187,9 +256,7 @@
             document.getElementById('m-ahr999').textContent = liveAhr.toFixed(3);
           }
         }
-      } catch (e) {
-        console.warn('实时价格拉取跳过:', e);
-      }
+      } catch (e) {}
     }
 
     function setRange(days) {
