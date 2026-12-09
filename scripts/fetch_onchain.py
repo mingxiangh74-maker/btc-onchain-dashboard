@@ -1,20 +1,65 @@
 import json
 import math
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
+from html.parser import HTMLParser
 import requests
 
 GENESIS_DATE = date(2009, 1, 3)
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; BTCOnchainDashboard/1.0)",
-    "Accept": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept": "application/json,text/html,*/*",
 }
 
 
+class SimpleTableParser(HTMLParser):
+    """使用 Python 内置库解析 HTML 表格，无需安装 BeautifulSoup"""
+    def __init__(self):
+        super().__init__()
+        self.in_td = False
+        self.rows = []
+        self.cur_row = []
+        self.cur_cell = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.cur_row = []
+        elif tag in ("td", "th"):
+            self.in_td = True
+            self.cur_cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.in_td:
+            self.in_td = False
+            self.cur_row.append("".join(self.cur_cell).strip())
+        elif tag == "tr" and self.cur_row:
+            self.rows.append(self.cur_row)
+
+    def handle_data(self, data):
+        if self.in_td:
+            self.cur_cell.append(data)
+
+
+def parse_flow_number(text: str):
+    """解析类似 '123.4'、'(539.2)'、'-539.2'、'1,200.5' 的金额字符串"""
+    s = text.replace(",", "").replace("$", "").strip()
+    if not s or s in ("-", "—", "N/A"):
+        return None
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg = True
+        s = s[1:-1].strip()
+    try:
+        val = float(s)
+        return -abs(val) if neg else val
+    except ValueError:
+        return None
+
+
 def fetch_bgeometrics_series(endpoint: str) -> dict:
-    """从 BGeometrics 拉取历史链上序列，返回 {日期: 数值}"""
     url = f"https://bitcoin-data.com/api/v1/{endpoint}"
     resp = requests.get(url, headers=HEADERS, timeout=30)
     resp.raise_for_status()
@@ -34,8 +79,76 @@ def fetch_bgeometrics_series(endpoint: str) -> dict:
     return result
 
 
+def fetch_etf_flows() -> list:
+    """拉取美国比特币现货 ETF 每日净流向（单位：百万美元 USD Millions）
+    返回格式: [[日期, 净流向百万美元], ...] 按日期升序
+    """
+    # 方案 1：优先尝试 BGeometrics 公开 ETF 接口
+    try:
+        url = "https://bitcoin-data.com/api/v1/etf-flow-btc"
+        resp = requests.get(url, headers=HEADERS, timeout=20)
+        if resp.status_code == 200:
+            rows = resp.json()
+            flows = []
+            for row in rows:
+                day_str = row.get("d")
+                if not day_str:
+                    continue
+                for k, v in row.items():
+                    if k not in ("d", "unixTs") and v is not None:
+                        try:
+                            val = float(v)
+                            # 若接口返回的是美元原值（绝对值 > 100000），自动换算为百万美元
+                            if abs(val) > 100000:
+                                val = val / 1e6
+                            flows.append([day_str[:10], round(val, 2)])
+                            break
+                        except (ValueError, TypeError):
+                            continue
+            if len(flows) >= 5:
+                flows.sort(key=lambda x: x[0])
+                print(f"[OK] ETF 数据来自 BGeometrics，共 {len(flows)} 条")
+                return flows
+    except Exception as e:
+        print(f"[WARN] BGeometrics ETF 接口跳过: {e}")
+
+    # 方案 2：兜底解析 Farside Investors 公开表格
+    try:
+        resp = requests.get("https://farside.co.uk/btc/", headers=HEADERS, timeout=25)
+        resp.raise_for_status()
+        parser = SimpleTableParser()
+        parser.feed(resp.text)
+
+        flows = []
+        for r in parser.rows:
+            if len(r) < 3:
+                continue
+            raw_date = r[0]
+            # 匹配 '04 Dec 2026' 或 '2026-12-04'
+            day_str = None
+            for fmt in ("%d %b %Y", "%Y-%m-%d", "%d %B %Y"):
+                try:
+                    day_str = datetime.strptime(raw_date, fmt).strftime("%Y-%m-%d")
+                    break
+                except ValueError:
+                    continue
+            if not day_str:
+                continue
+            total_val = parse_flow_number(r[-1])
+            if total_val is not None:
+                flows.append([day_str, round(total_val, 2)])
+
+        if flows:
+            flows.sort(key=lambda x: x[0])
+            print(f"[OK] ETF 数据来自 Farside Investors，共 {len(flows)} 条")
+            return flows
+    except Exception as e:
+        print(f"[WARN] Farside ETF 抓取跳过: {e}")
+
+    return []
+
+
 def fetch_binance_recent_daily(limit: int = 365) -> dict:
-    """从 Binance 公开镜像拉取最近日线收盘价，确保日期永远最新"""
     url = "https://data-api.binance.vision/api/v3/klines"
     params = {"symbol": "BTCUSDT", "interval": "1d", "limit": limit}
     resp = requests.get(url, params=params, headers=HEADERS, timeout=20)
@@ -43,7 +156,7 @@ def fetch_binance_recent_daily(limit: int = 365) -> dict:
     result = {}
     for k in resp.json():
         day_str = datetime.fromtimestamp(k[0] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
-        result[day_str] = float(k[4])  # 收盘价
+        result[day_str] = float(k[4])
     return result
 
 
@@ -104,10 +217,9 @@ def main():
     mvrv_map = fetch_bgeometrics_series("mvrv")
     binance_prices = fetch_binance_recent_daily(365)
     fng = fetch_fear_and_greed()
+    etf_flows = fetch_etf_flows()
 
-    # 用 Binance 最新日线覆盖并补齐最近日期的收盘价
     price_map.update(binance_prices)
-
     all_dates = sorted(d for d in price_map.keys() if d >= "2018-01-01")
     if len(all_dates) < 250:
         print("[ERROR] 有效价格日期不足")
@@ -130,10 +242,9 @@ def main():
         if last_known_realized is None:
             continue
 
-        # 优先使用接口 MVRV，滞后日期用 最新价 / 最新 Realized Price 动态估算
         mvrv = mvrv_map.get(day_str) or (price / last_known_realized)
-
         prices.append(price)
+
         if len(prices) >= 200:
             window_200 = prices[-200:]
             geo_mean_200 = math.exp(sum(math.log(p) for p in window_200) / 200.0)
@@ -156,6 +267,12 @@ def main():
     prev = history[-2] if len(history) >= 2 else last
     last_exp_val = calc_exp_valuation(last[0])
 
+    # 汇总 ETF 最新与近 7 日 / 近 30 日数据
+    etf_recent_30d = etf_flows[-30:] if etf_flows else []
+    etf_latest_date = etf_recent_30d[-1][0] if etf_recent_30d else None
+    etf_latest_flow_m = etf_recent_30d[-1][1] if etf_recent_30d else None
+    etf_7d_flow_m = round(sum(x[1] for x in etf_flows[-7:]), 2) if etf_flows else None
+
     latest_payload = {
         "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "data_date": last[0],
@@ -170,7 +287,11 @@ def main():
             "exp_valuation": round(last_exp_val, 2),
             "fear_greed_value": fng["value"],
             "fear_greed_label": fng["classification"],
+            "etf_latest_date": etf_latest_date,
+            "etf_latest_flow_m": etf_latest_flow_m,
+            "etf_7d_flow_m": etf_7d_flow_m,
         },
+        "etf_recent_30d": etf_recent_30d,
         "signal": get_cycle_signal(last[1], last[2], last[3], last[4]),
     }
 
@@ -180,7 +301,7 @@ def main():
     with open(os.path.join(DATA_DIR, "history.json"), "w", encoding="utf-8") as f:
         json.dump(history, f, separators=(",", ":"))
 
-    print(f"[OK] 日线已更新至 {last[0]} (链上基准: {last_onchain_date}) | BTC: ${last[1]} | AHR999: {last[3]}")
+    print(f"[OK] 更新至 {last[0]} | BTC: ${last[1]} | ETF({etf_latest_date}): {etf_latest_flow_m}M")
 
 
 if __name__ == "__main__":
