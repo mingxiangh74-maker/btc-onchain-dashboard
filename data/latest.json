@@ -1,14 +1,15 @@
 {
-  "updated_at_utc": "2026-12-09 04:16 UTC",
-  "data_date": "2026-12-02",
+  "updated_at_utc": "2026-12-09 04:24 UTC",
+  "data_date": "2026-12-09",
+  "onchain_sync_date": "2026-12-02",
   "metrics": {
-    "price_usd": 58913.25,
-    "price_change_1d_pct": -1.15,
+    "price_usd": 47373.18,
+    "price_change_1d_pct": 0.1,
     "realized_price": 52783.52,
-    "ahr999": 0.2611,
-    "mvrv": 1.117,
-    "dca_200d_cost": 70777.95,
-    "exp_valuation": 187823.34,
+    "ahr999": 0.1705,
+    "mvrv": 0.897,
+    "dca_200d_cost": 69640.21,
+    "exp_valuation": 189000.06,
     "fear_greed_value": 5,
     "fear_greed_label": "Extreme Fear"
   },
