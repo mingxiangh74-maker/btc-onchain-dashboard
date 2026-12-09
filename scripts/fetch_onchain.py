@@ -1,7 +1,6 @@
 import json
 import math
 import os
-import re
 import sys
 from datetime import date, datetime, timezone
 from html.parser import HTMLParser
@@ -16,7 +15,6 @@ HEADERS = {
 
 
 class SimpleTableParser(HTMLParser):
-    """使用 Python 内置库解析 HTML 表格，无需安装 BeautifulSoup"""
     def __init__(self):
         super().__init__()
         self.in_td = False
@@ -44,7 +42,6 @@ class SimpleTableParser(HTMLParser):
 
 
 def parse_flow_number(text: str):
-    """解析类似 '123.4'、'(539.2)'、'-539.2'、'1,200.5' 的金额字符串"""
     s = text.replace(",", "").replace("$", "").strip()
     if not s or s in ("-", "—", "N/A"):
         return None
@@ -60,7 +57,8 @@ def parse_flow_number(text: str):
 
 
 def fetch_bgeometrics_series(endpoint: str) -> dict:
-    url = f"https://bitcoin-data.com/api/v1/{endpoint}"
+    """使用官方免费版 /v1/ 路径拉取日线序列"""
+    url = f"https://bitcoin-data.com/v1/{endpoint}"
     resp = requests.get(url, headers=HEADERS, timeout=30)
     resp.raise_for_status()
     rows = resp.json()
@@ -80,41 +78,64 @@ def fetch_bgeometrics_series(endpoint: str) -> dict:
 
 
 def fetch_etf_flows() -> list:
-    """拉取美国比特币现货 ETF 每日净流向（单位：百万美元 USD Millions）
-    返回格式: [[日期, 净流向百万美元], ...] 按日期升序
-    """
-    # 方案 1：优先尝试 BGeometrics 公开 ETF 接口
+    """拉取美国比特币现货 ETF 每日净流向（单位：百万美元）"""
+    # 方案 1：BGeometrics 官方免费接口 /v1/etf-flow-btc
     try:
-        url = "https://bitcoin-data.com/api/v1/etf-flow-btc"
-        resp = requests.get(url, headers=HEADERS, timeout=20)
+        url = "https://bitcoin-data.com/v1/etf-flow-btc"
+        resp = requests.get(url, headers=HEADERS, timeout=25)
+        print(f"[INFO] BGeometrics ETF 状态码: {resp.status_code}")
         if resp.status_code == 200:
             rows = resp.json()
-            flows = []
-            for row in rows:
-                day_str = row.get("d")
-                if not day_str:
-                    continue
-                for k, v in row.items():
-                    if k not in ("d", "unixTs") and v is not None:
-                        try:
-                            val = float(v)
-                            # 若接口返回的是美元原值（绝对值 > 100000），自动换算为百万美元
-                            if abs(val) > 100000:
-                                val = val / 1e6
-                            flows.append([day_str[:10], round(val, 2)])
-                            break
-                        except (ValueError, TypeError):
-                            continue
-            if len(flows) >= 5:
-                flows.sort(key=lambda x: x[0])
-                print(f"[OK] ETF 数据来自 BGeometrics，共 {len(flows)} 条")
-                return flows
-    except Exception as e:
-        print(f"[WARN] BGeometrics ETF 接口跳过: {e}")
+            if isinstance(rows, list) and rows:
+                print(f"[INFO] ETF 返回字段示例: {list(rows[-1].keys())}")
+                flows = []
+                total_keys = {"etfflow", "etf_flow", "total", "netflow", "net_flow", "flow", "etfFlow"}
+                ignore_keys = {"d", "unixTs", "unixts", "price", "btcPrice", "btc_price"}
 
-    # 方案 2：兜底解析 Farside Investors 公开表格
+                for row in rows:
+                    day_str = row.get("d")
+                    if not day_str:
+                        continue
+
+                    val = None
+                    # 1) 优先查找总净流向字段
+                    for k, v in row.items():
+                        if k.lower() in total_keys and v is not None:
+                            try:
+                                val = float(v)
+                                break
+                            except (ValueError, TypeError):
+                                pass
+
+                    # 2) 若返回的是各机构明细（如 IBIT/FBTC/GBTC），自动求和
+                    if val is None:
+                        nums = []
+                        for k, v in row.items():
+                            if k not in ignore_keys and v is not None:
+                                try:
+                                    nums.append(float(v))
+                                except (ValueError, TypeError):
+                                    pass
+                        if nums:
+                            val = sum(nums)
+
+                    if val is not None:
+                        # 若接口返回的是原始美元金额（如 539200000），自动换算为百万美元
+                        if abs(val) > 100000:
+                            val = val / 1e6
+                        flows.append([day_str[:10], round(val, 2)])
+
+                if flows:
+                    flows.sort(key=lambda x: x[0])
+                    print(f"[OK] ETF 数据来自 BGeometrics，共 {len(flows)} 条，最新: {flows[-1]}")
+                    return flows
+    except Exception as e:
+        print(f"[WARN] BGeometrics ETF 拉取异常: {e}")
+
+    # 方案 2：Farside Investors 兜底
     try:
         resp = requests.get("https://farside.co.uk/btc/", headers=HEADERS, timeout=25)
+        print(f"[INFO] Farside 状态码: {resp.status_code}")
         resp.raise_for_status()
         parser = SimpleTableParser()
         parser.feed(resp.text)
@@ -123,12 +144,10 @@ def fetch_etf_flows() -> list:
         for r in parser.rows:
             if len(r) < 3:
                 continue
-            raw_date = r[0]
-            # 匹配 '04 Dec 2026' 或 '2026-12-04'
             day_str = None
             for fmt in ("%d %b %Y", "%Y-%m-%d", "%d %B %Y"):
                 try:
-                    day_str = datetime.strptime(raw_date, fmt).strftime("%Y-%m-%d")
+                    day_str = datetime.strptime(r[0], fmt).strftime("%Y-%m-%d")
                     break
                 except ValueError:
                     continue
@@ -140,10 +159,10 @@ def fetch_etf_flows() -> list:
 
         if flows:
             flows.sort(key=lambda x: x[0])
-            print(f"[OK] ETF 数据来自 Farside Investors，共 {len(flows)} 条")
+            print(f"[OK] ETF 数据来自 Farside，共 {len(flows)} 条，最新: {flows[-1]}")
             return flows
     except Exception as e:
-        print(f"[WARN] Farside ETF 抓取跳过: {e}")
+        print(f"[WARN] Farside 兜底跳过: {e}")
 
     return []
 
@@ -212,12 +231,13 @@ def get_cycle_signal(price: float, realized_price: float, ahr999: float, mvrv: f
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
 
+    # 仅请求 3 个 BGeometrics 接口（MVRV 本地用 price/realized_price 计算，节省配额）
     price_map = fetch_bgeometrics_series("btc-price")
     realized_map = fetch_bgeometrics_series("realized-price")
-    mvrv_map = fetch_bgeometrics_series("mvrv")
+    etf_flows = fetch_etf_flows()
+
     binance_prices = fetch_binance_recent_daily(365)
     fng = fetch_fear_and_greed()
-    etf_flows = fetch_etf_flows()
 
     price_map.update(binance_prices)
     all_dates = sorted(d for d in price_map.keys() if d >= "2018-01-01")
@@ -242,7 +262,7 @@ def main():
         if last_known_realized is None:
             continue
 
-        mvrv = mvrv_map.get(day_str) or (price / last_known_realized)
+        mvrv = price / last_known_realized
         prices.append(price)
 
         if len(prices) >= 200:
@@ -267,7 +287,6 @@ def main():
     prev = history[-2] if len(history) >= 2 else last
     last_exp_val = calc_exp_valuation(last[0])
 
-    # 汇总 ETF 最新与近 7 日 / 近 30 日数据
     etf_recent_30d = etf_flows[-30:] if etf_flows else []
     etf_latest_date = etf_recent_30d[-1][0] if etf_recent_30d else None
     etf_latest_flow_m = etf_recent_30d[-1][1] if etf_recent_30d else None
