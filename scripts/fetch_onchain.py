@@ -7,30 +7,44 @@ import requests
 
 GENESIS_DATE = date(2009, 1, 3)
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (compatible; BTCOnchainDashboard/1.0)",
+    "Accept": "application/json",
+}
 
 
-def fetch_coinmetrics_history(start_time="2018-01-01"):
-    """从 CoinMetrics 免费社区 API 拉取 BTC 日线价格、已实现市值、流通量、MVRV"""
-    url = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
-    params = {
-        "assets": "btc",
-        "metrics": "PriceUSD,CapRealUSD,SplyCur,CapMVRVCur",
-        "frequency": "1d",
-        "start_time": start_time,
-        "page_size": 10000,
-    }
-    resp = requests.get(url, params=params, timeout=30)
+def fetch_bgeometrics_series(endpoint: str) -> dict:
+    """从 BGeometrics (bitcoin-data.com) 免费公开接口拉取日线序列，返回 {日期: 数值}"""
+    url = f"https://bitcoin-data.com/api/v1/{endpoint}"
+    resp = requests.get(url, headers=HEADERS, timeout=30)
     resp.raise_for_status()
-    rows = resp.json().get("data", [])
-    if len(rows) < 250:
-        raise ValueError(f"CoinMetrics 返回数据条数异常: {len(rows)}")
-    return rows
+    rows = resp.json()
+    if not isinstance(rows, list) or len(rows) < 250:
+        raise ValueError(f"{endpoint} 返回数据异常: {len(rows) if isinstance(rows, list) else type(rows)}")
+
+    result = {}
+    for row in rows:
+        day_str = row.get("d")
+        if not day_str:
+            continue
+        # 自动提取除日期与时间戳外的指标数值字段
+        val = None
+        for k, v in row.items():
+            if k not in ("d", "unixTs") and v is not None:
+                try:
+                    val = float(v)
+                    break
+                except (ValueError, TypeError):
+                    continue
+        if val is not None:
+            result[day_str[:10]] = val
+    return result
 
 
 def fetch_fear_and_greed():
     """拉取恐慌与贪婪指数（免费公开接口）"""
     try:
-        resp = requests.get("https://api.alternative.me/fng/?limit=1", timeout=15)
+        resp = requests.get("https://api.alternative.me/fng/?limit=1", headers=HEADERS, timeout=15)
         resp.raise_for_status()
         item = resp.json()["data"][0]
         return {
@@ -86,33 +100,40 @@ def get_cycle_signal(price: float, realized_price: float, ahr999: float, mvrv: f
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
 
-    rows = fetch_coinmetrics_history("2018-01-01")
+    print("正在拉取 BGeometrics 链上日线数据...")
+    price_map = fetch_bgeometrics_series("btc-price")
+    realized_map = fetch_bgeometrics_series("realized-price")
+    mvrv_map = fetch_bgeometrics_series("mvrv")
     fng = fetch_fear_and_greed()
+
+    # 取三个序列共有的日期，从 2018-01-01 开始按时间排序
+    common_dates = sorted(
+        d for d in (price_map.keys() & realized_map.keys() & mvrv_map.keys())
+        if d >= "2018-01-01"
+    )
+
+    if len(common_dates) < 250:
+        print(f"[ERROR] 合并后的有效日期不足: {len(common_dates)}")
+        sys.exit(1)
 
     prices = []
     history = []
 
-    for r in rows:
-        day_str = r["time"][:10]
-        if not all(r.get(k) for k in ("PriceUSD", "CapRealUSD", "SplyCur", "CapMVRVCur")):
+    for day_str in common_dates:
+        price = price_map[day_str]
+        realized_price = realized_map[day_str]
+        mvrv = mvrv_map[day_str]
+        if price <= 0 or realized_price <= 0:
             continue
-
-        price = float(r["PriceUSD"])
-        cap_real = float(r["CapRealUSD"])
-        supply = float(r["SplyCur"])
-        mvrv = float(r["CapMVRVCur"])
-        realized_price = cap_real / supply if supply > 0 else 0.0
 
         prices.append(price)
 
-        # 凑齐 200 日收盘价后开始计算 AHR999
         if len(prices) >= 200:
             window_200 = prices[-200:]
             geo_mean_200 = math.exp(sum(math.log(p) for p in window_200) / 200.0)
             exp_val = calc_exp_valuation(day_str)
             ahr999 = (price / geo_mean_200) * (price / exp_val)
 
-            # 精简数组格式: [日期, 价格, RealizedPrice, AHR999, MVRV, 200日定投成本]
             history.append([
                 day_str,
                 round(price, 2),
@@ -129,11 +150,6 @@ def main():
     last = history[-1]
     prev = history[-2] if len(history) >= 2 else last
     last_exp_val = calc_exp_valuation(last[0])
-
-    # 简单校验防止异常 0 值写入
-    if last[1] <= 0 or last[2] <= 0:
-        print("[ERROR] 最新数据包含非法数值，终止写入。")
-        sys.exit(1)
 
     latest_payload = {
         "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
