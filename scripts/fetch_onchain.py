@@ -14,57 +14,56 @@ HEADERS = {
 
 
 def fetch_bgeometrics_series(endpoint: str) -> dict:
-    """从 BGeometrics (bitcoin-data.com) 免费公开接口拉取日线序列，返回 {日期: 数值}"""
+    """从 BGeometrics 拉取历史链上序列，返回 {日期: 数值}"""
     url = f"https://bitcoin-data.com/api/v1/{endpoint}"
     resp = requests.get(url, headers=HEADERS, timeout=30)
     resp.raise_for_status()
     rows = resp.json()
-    if not isinstance(rows, list) or len(rows) < 250:
-        raise ValueError(f"{endpoint} 返回数据异常: {len(rows) if isinstance(rows, list) else type(rows)}")
-
     result = {}
     for row in rows:
         day_str = row.get("d")
         if not day_str:
             continue
-        # 自动提取除日期与时间戳外的指标数值字段
-        val = None
         for k, v in row.items():
             if k not in ("d", "unixTs") and v is not None:
                 try:
-                    val = float(v)
+                    result[day_str[:10]] = float(v)
                     break
                 except (ValueError, TypeError):
                     continue
-        if val is not None:
-            result[day_str[:10]] = val
+    return result
+
+
+def fetch_binance_recent_daily(limit: int = 365) -> dict:
+    """从 Binance 公开镜像拉取最近日线收盘价，确保日期永远最新"""
+    url = "https://data-api.binance.vision/api/v3/klines"
+    params = {"symbol": "BTCUSDT", "interval": "1d", "limit": limit}
+    resp = requests.get(url, params=params, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    result = {}
+    for k in resp.json():
+        day_str = datetime.fromtimestamp(k[0] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+        result[day_str] = float(k[4])  # 收盘价
     return result
 
 
 def fetch_fear_and_greed():
-    """拉取恐慌与贪婪指数（免费公开接口）"""
     try:
         resp = requests.get("https://api.alternative.me/fng/?limit=1", headers=HEADERS, timeout=15)
         resp.raise_for_status()
         item = resp.json()["data"][0]
-        return {
-            "value": int(item["value"]),
-            "classification": item["value_classification"],
-        }
-    except Exception as e:
-        print(f"[WARN] Fear & Greed 获取失败: {e}")
+        return {"value": int(item["value"]), "classification": item["value_classification"]}
+    except Exception:
         return {"value": None, "classification": "N/A"}
 
 
 def calc_exp_valuation(day_str: str) -> float:
-    """AHR999 指数增长拟合估值: 10^(5.84 * log10(币龄天数) - 17.01)"""
     d = date.fromisoformat(day_str)
     coin_age = (d - GENESIS_DATE).days
     return 10 ** (5.84 * math.log10(coin_age) - 17.01)
 
 
 def get_cycle_signal(price: float, realized_price: float, ahr999: float, mvrv: float) -> dict:
-    """基于核心指标生成自动化周期定位判断"""
     if ahr999 < 0.30 or mvrv < 0.90:
         return {
             "stage": "极端低估 / 深熊走廊",
@@ -100,34 +99,41 @@ def get_cycle_signal(price: float, realized_price: float, ahr999: float, mvrv: f
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
 
-    print("正在拉取 BGeometrics 链上日线数据...")
     price_map = fetch_bgeometrics_series("btc-price")
     realized_map = fetch_bgeometrics_series("realized-price")
     mvrv_map = fetch_bgeometrics_series("mvrv")
+    binance_prices = fetch_binance_recent_daily(365)
     fng = fetch_fear_and_greed()
 
-    # 取三个序列共有的日期，从 2018-01-01 开始按时间排序
-    common_dates = sorted(
-        d for d in (price_map.keys() & realized_map.keys() & mvrv_map.keys())
-        if d >= "2018-01-01"
-    )
+    # 用 Binance 最新日线覆盖并补齐最近日期的收盘价
+    price_map.update(binance_prices)
 
-    if len(common_dates) < 250:
-        print(f"[ERROR] 合并后的有效日期不足: {len(common_dates)}")
+    all_dates = sorted(d for d in price_map.keys() if d >= "2018-01-01")
+    if len(all_dates) < 250:
+        print("[ERROR] 有效价格日期不足")
         sys.exit(1)
 
     prices = []
     history = []
+    last_known_realized = None
+    last_onchain_date = None
 
-    for day_str in common_dates:
+    for day_str in all_dates:
         price = price_map[day_str]
-        realized_price = realized_map[day_str]
-        mvrv = mvrv_map[day_str]
-        if price <= 0 or realized_price <= 0:
+        if price <= 0:
             continue
 
-        prices.append(price)
+        if day_str in realized_map and realized_map[day_str] > 0:
+            last_known_realized = realized_map[day_str]
+            last_onchain_date = day_str
 
+        if last_known_realized is None:
+            continue
+
+        # 优先使用接口 MVRV，滞后日期用 最新价 / 最新 Realized Price 动态估算
+        mvrv = mvrv_map.get(day_str) or (price / last_known_realized)
+
+        prices.append(price)
         if len(prices) >= 200:
             window_200 = prices[-200:]
             geo_mean_200 = math.exp(sum(math.log(p) for p in window_200) / 200.0)
@@ -137,14 +143,13 @@ def main():
             history.append([
                 day_str,
                 round(price, 2),
-                round(realized_price, 2),
+                round(last_known_realized, 2),
                 round(ahr999, 4),
                 round(mvrv, 3),
                 round(geo_mean_200, 2),
             ])
 
     if not history:
-        print("[ERROR] 计算后的历史数据为空，终止写入。")
         sys.exit(1)
 
     last = history[-1]
@@ -154,6 +159,7 @@ def main():
     latest_payload = {
         "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "data_date": last[0],
+        "onchain_sync_date": last_onchain_date,
         "metrics": {
             "price_usd": last[1],
             "price_change_1d_pct": round((last[1] - prev[1]) / prev[1] * 100, 2),
@@ -174,7 +180,7 @@ def main():
     with open(os.path.join(DATA_DIR, "history.json"), "w", encoding="utf-8") as f:
         json.dump(history, f, separators=(",", ":"))
 
-    print(f"[OK] 成功更新至 {last[0]} | BTC: ${last[1]} | Realized: ${last[2]} | AHR999: {last[3]} | MVRV: {last[4]}")
+    print(f"[OK] 日线已更新至 {last[0]} (链上基准: {last_onchain_date}) | BTC: ${last[1]} | AHR999: {last[3]}")
 
 
 if __name__ == "__main__":
