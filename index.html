@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BTC 链上周期数据看板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    body { background-color: #090d16; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .card { background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(51, 65, 85, 0.6); }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-amber-500/30">
+  <div class="max-w-6xl mx-auto px-4 py-8 space-y-6">
+
+    <!-- 顶部标题栏 -->
+    <header class="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-800 pb-5">
+      <div>
+        <div class="text-xs font-semibold tracking-widest text-amber-400 uppercase mb-1">
+          Personal On-Chain Terminal · Auto-Updated Daily
+        </div>
+        <h1 class="text-2xl md:text-3xl font-bold text-white">比特币链上周期估值看板</h1>
+        <p class="text-sm text-slate-400 mt-1">
+          日线链上数据同步于 <span id="data-date" class="text-slate-200 font-mono">--</span>
+          · 实时现货接入 Binance 公开行情
+        </p>
+      </div>
+      <div id="signal-badge" class="px-4 py-2 rounded-lg border text-sm font-medium bg-slate-800/80 border-slate-700 text-slate-200">
+        周期信号加载中...
+      </div>
+    </header>
+
+    <!-- 周期摘要条 -->
+    <div id="signal-box" class="card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="text-sm text-slate-300" id="signal-summary">正在读取链上数据文件...</div>
+      <div class="text-xs text-slate-500 font-mono shrink-0">UTC 更新: <span id="updated-utc">--</span></div>
+    </div>
+
+    <!-- 核心指标卡片网格 -->
+    <section class="grid grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="card rounded-xl p-5">
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span>BTC/USD (实时)</span>
+          <span class="inline-flex items-center gap-1 text-emerald-400"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>LIVE</span>
+        </div>
+        <div id="m-live-price" class="text-2xl md:text-3xl font-bold font-mono text-white mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">日线收盘: <span id="m-close-price" class="font-mono text-slate-300">--</span></div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">AHR999 囤币指标 (盘中估算)</div>
+        <div id="m-ahr999" class="text-2xl md:text-3xl font-bold font-mono text-amber-400 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">&lt; 0.45 抄底带 · &lt; 1.20 定投带</div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">Realized Price (全网持仓均价)</div>
+        <div id="m-realized" class="text-2xl md:text-3xl font-bold font-mono text-cyan-400 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">偏离度: <span id="m-realized-diff" class="font-mono">--</span></div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">MVRV Ratio (市值 / 已实现市值)</div>
+        <div id="m-mvrv" class="text-2xl md:text-3xl font-bold font-mono text-indigo-400 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">&lt; 1.0 低于全网成本 · &gt; 3.0 过热</div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">200 日定投几何成本</div>
+        <div id="m-dca200" class="text-2xl md:text-3xl font-bold font-mono text-slate-200 mt-2">--</div>
+        <div class="text-xs text-slate-400 mt-1">指数拟合估值: <span id="m-expval" class="font-mono">--</span></div>
+      </div>
+
+      <div class="card rounded-xl p-5">
+        <div class="text-xs text-slate-400">市场恐慌与贪婪指数</div>
+        <div id="m-fng" class="text-2xl md:text-3xl font-bold font-mono text-rose-400 mt-2">--</div>
+        <div id="m-fng-label" class="text-xs text-slate-400 mt-1">--</div>
+      </div>
+    </section>
+
+    <!-- 图表 1：BTC 价格 vs Realized Price -->
+    <section class="card rounded-xl p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-white">核心估值阶梯：BTC 现货 vs Realized Price</h2>
+          <p class="text-xs text-slate-400">价格跌破 Realized Price (MVRV &lt; 1) 历史上对应大周期价值底部区域</p>
+        </div>
+        <div class="flex gap-2 text-xs">
+          <button onclick="setRange(365)" class="range-btn px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">1Y</button>
+          <button onclick="setRange(1095)" class="range-btn px-3 py-1.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">3Y</button>
+          <button onclick="setRange(99999)" class="range-btn px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">ALL</button>
+        </div>
+      </div>
+      <div class="h-80 w-full"><canvas id="priceChart"></canvas></div>
+    </section>
+
+    <!-- 图表 2：AHR999 历史曲线 -->
+    <section class="card rounded-xl p-5">
+      <div class="mb-4">
+        <h2 class="text-base font-semibold text-white">AHR999 周期估值曲线</h2>
+        <p class="text-xs text-slate-400">绿色虚线 = 0.45（抄底参考线） · 黄色虚线 = 1.20（定投参考线）</p>
+      </div>
+      <div class="h-64 w-full"><canvas id="ahrChart"></canvas></div>
+    </section>
+
+    <footer class="text-center text-xs text-slate-500 pt-4 pb-8">
+      数据源：CoinMetrics Community API · Binance Public Market Data · Alternative.me ｜ 仅供数据跟踪，不构成投资建议
+    </footer>
+  </div>
+
+  <script>
+    let fullHistory = [];
+    let latestData = null;
+    let priceChart = null;
+    let ahrChart = null;
+    let currentDays = 1095;
+
+    const fmtUSD = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    const fmtUSD2 = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    async function loadDashboard() {
+      const ts = Date.now();
+      try {
+        const [latestRes, histRes] = await Promise.all([
+          fetch(`./data/latest.json?t=${ts}`),
+          fetch(`./data/history.json?t=${ts}`)
+        ]);
+        if (!latestRes.ok || !histRes.ok) throw new Error('尚未生成 data/ 数据文件，请先在 GitHub Actions 手动运行一次工作流。');
+
+        latestData = await latestRes.json();
+        fullHistory = await histRes.json();
+
+        renderMetrics(latestData);
+        renderCharts(currentDays);
+        fetchLivePrice();
+        setInterval(fetchLivePrice, 30000);
+      } catch (err) {
+        document.getElementById('signal-summary').textContent = '⚠️ ' + err.message;
+      }
+    }
+
+    function renderMetrics(data) {
+      const m = data.metrics;
+      document.getElementById('data-date').textContent = data.data_date;
+      document.getElementById('updated-utc').textContent = data.updated_at_utc;
+      document.getElementById('signal-summary').textContent = data.signal.summary;
+
+      const badge = document.getElementById('signal-badge');
+      badge.textContent = '当前定位：' + data.signal.stage;
+      const colorMap = {
+        extreme_undervalued: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
+        undervalued: 'bg-teal-500/15 border-teal-500/40 text-teal-300',
+        dca: 'bg-sky-500/15 border-sky-500/40 text-sky-300',
+        neutral: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
+        overheated: 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+      };
+      badge.className = 'px-4 py-2 rounded-lg border text-sm font-semibold ' + (colorMap[data.signal.level] || '');
+
+      document.getElementById('m-close-price').textContent = fmtUSD2(m.price_usd);
+      document.getElementById('m-live-price').textContent = fmtUSD2(m.price_usd);
+      document.getElementById('m-ahr999').textContent = m.ahr999.toFixed(3);
+      document.getElementById('m-realized').textContent = fmtUSD(m.realized_price);
+
+      const diffPct = ((m.price_usd - m.realized_price) / m.realized_price * 100).toFixed(1);
+      const diffEl = document.getElementById('m-realized-diff');
+      diffEl.textContent = (diffPct >= 0 ? '+' : '') + diffPct + '%';
+      diffEl.className = 'font-mono ' + (diffPct >= 0 ? 'text-emerald-400' : 'text-rose-400');
+
+      document.getElementById('m-mvrv').textContent = m.mvrv.toFixed(2);
+      document.getElementById('m-dca200').textContent = fmtUSD(m.dca_200d_cost);
+      document.getElementById('m-expval').textContent = fmtUSD(m.exp_valuation);
+      document.getElementById('m-fng').textContent = m.fear_greed_value ?? '--';
+      document.getElementById('m-fng-label').textContent = m.fear_greed_label || '--';
+    }
+
+    async function fetchLivePrice() {
+      try {
+        const res = await fetch('https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT');
+        const json = await res.json();
+        const livePrice = parseFloat(json.price);
+        if (!isNaN(livePrice)) {
+          document.getElementById('m-live-price').textContent = fmtUSD2(livePrice);
+          if (latestData) {
+            const m = latestData.metrics;
+            const liveAhr = (livePrice / m.dca_200d_cost) * (livePrice / m.exp_valuation);
+            document.getElementById('m-ahr999').textContent = liveAhr.toFixed(3);
+          }
+        }
+      } catch (e) {
+        console.warn('实时价格拉取跳过:', e);
+      }
+    }
+
+    function setRange(days) {
+      currentDays = days;
+      renderCharts(days);
+    }
+
+    function renderCharts(days) {
+      const slice = days >= fullHistory.length ? fullHistory : fullHistory.slice(-days);
+      const labels = slice.map(r => r[0]);
+      const prices = slice.map(r => r[1]);
+      const realized = slice.map(r => r[2]);
+      const ahr = slice.map(r => r[3]);
+
+      const commonOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { labels: { color: '#cbd5e1', boxWidth: 12 } } },
+        scales: {
+          x: { ticks: { color: '#64748b', maxTicksLimit: 8 }, grid: { color: 'rgba(51,65,85,0.25)' } },
+          y: { ticks: { color: '#64748b' }, grid: { color: 'rgba(51,65,85,0.25)' } }
+        }
+      };
+
+      if (priceChart) priceChart.destroy();
+      priceChart = new Chart(document.getElementById('priceChart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'BTC/USD', data: prices, borderColor: '#f59e0b', borderWidth: 2, pointRadius: 0, tension: 0.1 },
+            { label: 'Realized Price', data: realized, borderColor: '#22d3ee', borderWidth: 1.8, borderDash: [4, 3], pointRadius: 0, tension: 0.1 }
+          ]
+        },
+        options: commonOptions
+      });
+
+      if (ahrChart) ahrChart.destroy();
+      ahrChart = new Chart(document.getElementById('ahrChart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'AHR999', data: ahr, borderColor: '#a78bfa', backgroundColor: 'rgba(167,139,250,0.1)', fill: true, borderWidth: 1.8, pointRadius: 0 },
+            { label: '抄底线 (0.45)', data: labels.map(() => 0.45), borderColor: '#10b981', borderWidth: 1, borderDash: [5, 5], pointRadius: 0 },
+            { label: '定投线 (1.20)', data: labels.map(() => 1.20), borderColor: '#eab308', borderWidth: 1, borderDash: [5, 5], pointRadius: 0 }
+          ]
+        },
+        options: commonOptions
+      });
+    }
+
+    loadDashboard();
+  </script>
+</body>
+</html>
