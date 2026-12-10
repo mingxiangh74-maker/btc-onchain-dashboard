@@ -20,8 +20,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
-        run: pip install requests cloudscraper
+      - name: Install dependencies & Chromium
+        run: |
+          pip install requests playwright
+          playwright install chromium
 
       - name: Fetch on-chain data & compute metrics
         run: python scripts/fetch_onchain.py
