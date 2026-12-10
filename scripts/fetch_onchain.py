@@ -77,11 +77,49 @@ def fetch_bgeometrics_series(endpoint: str) -> dict:
     return result
 
 
+def fetch_farside_with_playwright() -> dict:
+    """用 Playwright 无头浏览器打开 Farside 抓取最新 ETF 表格"""
+    from playwright.sync_api import sync_playwright
+
+    result = {}
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            user_agent=HEADERS["User-Agent"],
+            viewport={"width": 1280, "height": 800},
+        )
+        page = context.new_page()
+        page.goto("https://farside.co.uk/btc/", wait_until="domcontentloaded", timeout=45000)
+        # 等待表格加载完成（给足 Cloudflare 跳转时间）
+        page.wait_for_selector("table", timeout=25000)
+        html = page.content()
+        browser.close()
+
+    parser = SimpleTableParser()
+    parser.feed(html)
+    for r in parser.rows:
+        if len(r) < 3:
+            continue
+        day_str = None
+        for fmt in ("%d %b %Y", "%Y-%m-%d", "%d %B %Y"):
+            try:
+                day_str = datetime.strptime(r[0], fmt).strftime("%Y-%m-%d")
+                break
+            except ValueError:
+                continue
+        if not day_str:
+            continue
+        total_val = parse_flow_number(r[-1])
+        if total_val is not None:
+            result[day_str] = round(total_val, 2)
+    return result
+
+
 def fetch_etf_flows() -> list:
-    """合并 BGeometrics（历史）与 Farside Investors（最新交易日），单位：百万美元"""
+    """合并 BGeometrics（历史）与 Farside Playwright（最新交易日），单位：百万美元"""
     merged = {}
 
-    # 1. 先拉 BGeometrics 作为基础历史
+    # 1. 拉取 BGeometrics 作为历史底库
     try:
         resp = requests.get("https://bitcoin-data.com/v1/etf-flow-btc", headers=HEADERS, timeout=25)
         if resp.status_code == 200:
@@ -117,35 +155,16 @@ def fetch_etf_flows() -> list:
     except Exception as e:
         print(f"[WARN] BGeometrics ETF 跳过: {e}")
 
-    # 2. 用 cloudscraper 拉取 Farside Investors 覆盖最新交易日
+    # 2. 用 Playwright 抓取 Farside 覆盖最新交易日
     try:
-        import cloudscraper
-        scraper = cloudscraper.create_scraper(browser={"browser": "chrome", "platform": "windows", "mobile": False})
-        resp = scraper.get("https://farside.co.uk/btc/", timeout=25)
-        print(f"[INFO] Farside 状态码: {resp.status_code}")
-        if resp.status_code == 200:
-            parser = SimpleTableParser()
-            parser.feed(resp.text)
-            farside_count = 0
-            for r in parser.rows:
-                if len(r) < 3:
-                    continue
-                day_str = None
-                for fmt in ("%d %b %Y", "%Y-%m-%d", "%d %B %Y"):
-                    try:
-                        day_str = datetime.strptime(r[0], fmt).strftime("%Y-%m-%d")
-                        break
-                    except ValueError:
-                        continue
-                if not day_str:
-                    continue
-                total_val = parse_flow_number(r[-1])
-                if total_val is not None:
-                    merged[day_str] = round(total_val, 2)
-                    farside_count += 1
-            print(f"[OK] Farside 成功补齐 {farside_count} 个交易日")
+        farside_map = fetch_farside_with_playwright()
+        if farside_map:
+            merged.update(farside_map)
+            print(f"[OK] Farside (Playwright) 成功补齐 {len(farside_map)} 个交易日")
+        else:
+            print("[WARN] Farside 页面已打开但未解析到有效表格行")
     except Exception as e:
-        print(f"[WARN] Farside 抓取失败: {e}")
+        print(f"[WARN] Farside (Playwright) 抓取失败: {e}")
 
     flows = sorted([[d, v] for d, v in merged.items()], key=lambda x: x[0])
     if flows:
