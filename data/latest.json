@@ -1,26 +1,22 @@
 {
-  "updated_at_utc": "2026-12-31 07:03 UTC",
-  "data_date": "2026-12-31",
-  "onchain_sync_date": "2026-12-24",
+  "updated_at_utc": "2027-01-01 07:27 UTC",
+  "data_date": "2027-01-01",
+  "onchain_sync_date": "2026-12-25",
   "metrics": {
-    "price_usd": 50877.5,
-    "price_change_1d_pct": 1.76,
-    "realized_price": 49462.8,
-    "ahr999": 0.2005,
-    "mvrv": 1.029,
-    "dca_200d_cost": 66980.39,
-    "exp_valuation": 192738.19,
+    "price_usd": 49327.99,
+    "price_change_1d_pct": -0.11,
+    "realized_price": 49458.41,
+    "ahr999": 0.1886,
+    "mvrv": 0.997,
+    "dca_200d_cost": 66871.32,
+    "exp_valuation": 192909.55,
     "fear_greed_value": 19,
     "fear_greed_label": "Extreme Fear",
-    "etf_latest_date": "2026-12-30",
-    "etf_latest_flow_m": 53.2,
-    "etf_7d_flow_m": 195.9
+    "etf_latest_date": "2026-12-31",
+    "etf_latest_flow_m": 0.0,
+    "etf_7d_flow_m": 412.5
   },
   "etf_recent_30d": [
-    [
-      "2026-11-17",
-      -4911.24
-    ],
     [
       "2026-11-18",
       -2934.18
@@ -136,6 +132,10 @@
     [
       "2026-12-30",
       53.2
+    ],
+    [
+      "2026-12-31",
+      0.0
     ]
   ],
   "signal": {
